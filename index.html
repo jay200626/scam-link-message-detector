@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Scam Link &amp; Message Detector</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; background: #f4f6fb; color: #1f2430; line-height: 1.5; }
+  h1 { font-size: 1.6rem; margin-bottom: .2rem; }
+  .sub { color: #5a6478; font-size: .92rem; margin-bottom: 1.2rem; }
+  textarea { width: 100%; min-height: 110px; padding: .75rem; border: 1px solid #cbd2e0; border-radius: 10px; font-size: .95rem; font-family: inherit; resize: vertical; background: #fff; }
+  button { margin-top: .8rem; padding: .65rem 1.6rem; border: 0; border-radius: 10px; background: #2456c9; color: #fff; font-size: 1rem; font-weight: 600; cursor: pointer; }
+  button:hover { background: #1c44a5; }
+  .card { background: #fff; border: 1px solid #e2e6f0; border-radius: 12px; padding: 1.3rem; margin-top: 1.4rem; box-shadow: 0 2px 10px rgba(30,40,80,.06); }
+  .badge { display: inline-block; padding: .28rem .95rem; border-radius: 999px; color: #fff; font-weight: 700; font-size: .95rem; }
+  .score { font-size: 1.05rem; font-weight: 600; margin-left: .6rem; }
+  .cats { margin: .4rem 0 1rem; font-size: .9rem; color: #444d63; }
+  .finding { border-left: 3px solid #2456c9; padding: .45rem .85rem; margin: .55rem 0; background: #f2f5fd; border-radius: 6px; font-size: .92rem; }
+  .finding b { color: #1c44a5; }
+  .finding i { color: #667; font-style: normal; font-size: .85rem; }
+  h3 { font-size: 1rem; margin: 1.1rem 0 .5rem; color: #333c52; }
+  ul { margin: .4rem 0; padding-left: 1.3rem; }
+  li { margin: .3rem 0; font-size: .92rem; }
+  code { background: #eef1f8; padding: .1rem .4rem; border-radius: 4px; font-size: .88rem; }
+  .note { font-size: .82rem; color: #7a8499; margin-top: 1rem; }
+</style>
+</head>
+<body>
+<h1>Scam Link &amp; Message Detector</h1>
+<div class="sub">Paste a link or a message below. Everything runs entirely in your browser — nothing is sent anywhere.</div>
+<form id="form">
+  <textarea id="text" placeholder="Paste a URL or a message, e.g. &#10;Your account will be suspended! Click http://paypa1.com/verify to confirm your password"></textarea>
+  <br>
+  <button type="submit">Analyze</button>
+</form>
+<div id="results"></div>
+
+<script>
+// ==== DETECTOR CORE (NODE-TESTABLE) ====
+
+const SUSPICIOUS_TLDS = new Set(["tk","ml","ga","cf","gq","xyz","top","click","loan","work","stream","download","link","icu","cc","pw","su","rest","review","date","faith","cricket","accounting","men","party","monster","trade","ws","uno","kim","win","bid","help","ceo","mobi","tel","asia","science","tips","property"]);
+const MILDLY_TLDS = new Set(["info","biz","online","site","store","tech","space","website"]);
+const SHORTENERS = new Set(["bit.ly","tinyurl.com","t.co","rb.gy","shorturl.at","is.gd","cutt.ly","rebrand.ly","s.id","shorte.st","adf.ly","ouo.to","tiny.cc","bit.do","clck.ru","short.cm","short.gy","t.ly","gg.gg","bl.ink","ulvis.net","shrtco.de"]);
+const PATH_KEYWORDS = ["verify","verification","confirm","confirmation","validate","account","update","security","secure","login","log-in","password","passwd","bank","billing","invoice","payment","unlock","claim","audit","refund","alert","notice","support","official","profile","registration","reactivate","suspend","free","gift","bonus","prize","lottery","crypto","bitcoin","wallet","transfer","fee","charge","limit","upgrade"];
+const TRUSTED = new Set(["google.com","youtube.com","gmail.com","amazon.com","paypal.com","apple.com","microsoft.com","github.com","facebook.com","instagram.com","whatsapp.com","linkedin.com","twitter.com","netflix.com","spotify.com","reddit.com","icicibank.com","hdfcbank.com","sbi.com","axisbank.com","kotak.com","paytm.com","phonepe.com","irctc.co.in","gov.in","nic.in","bharat.gov.in","sbi.co.in"]);
+const BRANDS = ["paypal","amazon","apple","google","microsoft","facebook","whatsapp","instagram","netflix","spotify","linkedin","twitter","icici","hdfc","sbi","axisbank","kotak","paytm","phonepe","irctc","ubi","kotakmahindra","yahoo","ebay","samsung","flipkart","swiggy","zomato","dominos","uber"];
+const BLACKLIST = new Set(["secure-paypal-login.com","paypal-account-update.com","paypal-security-verify.com","amazon-verify-account.com","amazon-security-alert.com","apple-id-confirmation.com","apple-security-alert.com","itunes-billing-alert.com","facebook-secure-login.net","google-account-verify.com","whatsapp-web-login.com","bank-alert-verify.com","icici-bank-security.com","hdfc-bank-update.com","paytm-refund-alert.com"]);
+const MULTI_TLDS = new Set(["co","com","org","net","gov","ac","edu"]);
+const LEET = {"0":"o","1":"l","3":"e","4":"a","5":"s","7":"t","8":"b","6":"g","2":"z","@":"a","$":"s"};
+
+const CATEGORY_RULES = {
+  "phishing": [
+    [/\baccount\b.*\b(suspend|block|lock|close|deactivat)/i, 14],
+    [/\b(suspend|block|lock|close|deactivate).*\baccount\b/i, 14],
+    [/\b(locked|blocked|suspended|closed)\b.*\b(account|access|profile|login)/i, 12],
+    [/\b(account|access|profile).{0,40}\b(deleted|removed|terminated)/i, 10],
+    [/\byour\s+(apple|google|amazon|microsoft|paypal|bank|whatsapp)\s+(account|id|profile|details)/i, 12],
+    [/\b(verify|confirm|validate)\b.*\b(account|password|login|details)/i, 10],
+    [/\bsecurity\s+(team|alert|issue|update)/i, 10],
+    [/\b(your|the)\s+(account|password|login)\s+(has been|will be|is about to)/i, 10],
+    [/\bupdate\s+(your\s+)?(account|details|information|profile)/i, 8],
+    [/\b(click|tap)\s+(the\s+)?(link|button|here|below)\b/i, 8],
+    [/\b(tap|click|open|visit)\s+(https?:\/\/|www\.)/i, 10],
+    [/\blog\s*in\s+to\s+(your|verify|confirm)/i, 8],
+    [/\bunlock\s+(your\s+)?(account|device|profile|access)/i, 12],
+    [/\bexpired\s+(account|password|login|session)/i, 9],
+    [/\b(dear|hello|hi)\s+(dear\s+)?(customer|user|friend|sir|madam)/i, 5],
+  ],
+  "impersonation": [
+    [/\byour\s+(bank|official|customer\s+care)/i, 10],
+    [/\b(we\s+are|i\s+am)\s+(from|with)\s+(the\s+)?(bank|team|support)/i, 9],
+    [/\b(bank|company|team|support)\s+(representative|official|executive|agent)\b/i, 8],
+    [/\bfrom\s+(apple|google|amazon|microsoft|paypal|whatsapp|bank)/i, 8],
+    [/\b(apple|google|amazon|microsoft)\s+(support|security|team|official)/i, 9],
+    [/\b(official|verified)\s+(account|team|representative)/i, 8],
+  ],
+  "crypto / investment scam": [
+    [/\b(bitcoin|btc|usdt|tether|ethereum|eth|crypto|cryptocurrency)\b/i, 10],
+    [/\b(double|triple|multiply)\s+(your\s+)?(money|funds|investment)/i, 12],
+    [/\b(guaranteed|risk[- ]?free)\s+(returns?|profit|income)/i, 12],
+    [/\binvest\s+(a\s+)?(small|little|minimum)\s+(amount|sum|money)/i, 10],
+    [/\b(mining|trading)\s+(platform|bot|app|system)/i, 8],
+    [/\b(fast|easy|quick)\s+(money|profit|returns|cash)\b|\b(money|profit|returns|cash)\s+(fast|easy|quick)\b/i, 9],
+  ],
+  "lottery / prize / advance-fee scam": [
+    [/\b(you\s+have\s+)?(won|win)\b.*\b(lottery|prize|award|reward|jackpot)\b/i, 16],
+    [/\b(lottery|jackpot|prize|award)\b/i, 8],
+    [/\bcongratulations\b/i, 8],
+    [/\bclaim\s+(your\s+)?(prize|award|reward|funds|money)/i, 14],
+    [/\b(pay|send|transfer)\s+(a\s+)?(small\s+)?(fee|charge|amount|tax)\s+to\s+(claim|release|process)/i, 15],
+    [/\bunclaimed\s+(funds|prize|money|award)/i, 12],
+    [/\binheritance\s+(funds|money|estate)/i, 12],
+    [/\bfree\s+(money|cash|funds|gift)\b/i, 9],
+  ],
+  "payment / gift card scam": [
+    [/\b(google\s+play|itunes|amazon)\s+(gift\s+)?card\b/i, 18],
+    [/\bgift\s+card\b/i, 14],
+    [/\bbuy\s+(a\s+)?gift\s+card\b/i, 12],
+    [/\bbuy\s+(a\s+)?(gift\s+card|card)\s+(and\s+)?(send|give|share)/i, 10],
+    [/\bsend\s+(the\s+)?(code|number)\b/i, 8],
+    [/\b(wire\s+transfer|western\s+union|money\s+transfer|rtgs|neft)\b/i, 12],
+    [/\b(send|transfer|wire)\s+(the\s+)?(money|funds|amount)\s+(to|via)/i, 10],
+    [/\b(urgent|immediate)\s+(payment|transfer|remittance)/i, 10],
+  ],
+  "tech support scam": [
+    [/\b(your\s+)?(computer|device|laptop)\s+(has\s+been|is)\s+(infected|compromised|blocked)/i, 12],
+    [/\b(virus|malware|spyware)\b/i, 8],
+    [/\b(technical|tech)\s+support\b/i, 8],
+    [/\b(remote\s+access|screen\s+sharing|teamviewer|anydesk)\b/i, 10],
+    [/\bcall\s+(us|the|our)\s+(support|helpline|help\s+desk|number)/i, 8],
+    [/\b(call|contact)\s+(us|our|the)\s+(?:\w+\s+){0,2}(support|helpline|help\s+desk|technician|expert)/i, 8],
+  ],
+  "job / work-from-home scam": [
+    [/\bwork\s+from\s+home\b/i, 6],
+    [/\bearn\s+(money|rs\.?|₹|rs|cash)\s+(fast|easily|quickly|daily)/i, 10],
+    [/\b(no\s+)?(experience|skill)\s*(needed|required|necessary)/i, 8],
+    [/\b(part[- ]?time|full[- ]?time)\s+job\s+(opportunity|offer)/i, 8],
+    [/\b(daily|weekly)\s+(payout|payment|income|salary)/i, 9],
+  ],
+  "romance scam": [
+    [/\b(my\s+love|darling|dear\s+(love|heart)|prince\s+(charming)?|sweetheart)\b/i, 8],
+    [/\b(met|meet)\s+(you|on)\s+(a|the)\s+(dating|chat|app|site|platform)/i, 8],
+    [/\bsend\s+(me\s+)?(money|card|funds|gift)\s+(for|to\s+help)/i, 9],
+  ],
+  "urgency / pressure": [
+    [/\burgent(ly)?\b/i, 8],
+    [/\b(act|respond|do)\s+(now|immediately|right away|today)/i, 7],
+    [/\b(limited|short)\s+(time|period|offer)/i, 6],
+    [/\bdeadline\b/i, 5],
+    [/\bwithin\s+(24|48|12|2)\s+hours\b/i, 6],
+    [/\btoday\s+only\b/i, 5],
+    [/\b(by|before|until)\s+(today|eod|end\s+of\s+(day|business))\b/i, 6],
+    [/\b(now|immediately)\s+or\s+(lose|forfeit|be\s+blocked)/i, 8],
+  ],
+  "sensitive data request": [
+    [/\b(otp|one[- ]?time\s+(password|pin)|cvv|cvv2)\b/i, 14],
+    [/\bsend\s+(your\s+)?(otp|pin|password|cvv|code)\b/i, 10],
+    [/\bunblock\s+(your\s+)?(account|card|device|access)/i, 10],
+    [/\b(password|passcode|pin)\b.*\b(send|share|give|provide|reply)/i, 12],
+    [/\b(card|credit|debit)\s*(number|details|information)\b/i, 12],
+    [/\b(bank\s+(account|details|information)|account\s+number)\b/i, 12],
+    [/\b(aadhaar|pan\s+card|ssn|social\s+security)\b/i, 12],
+    [/\b(full\s+)?(name|address|dob|date\s+of\s+birth)\s*(and|with|,)?\s*(phone|mobile|number)/i, 8],
+  ],
+};
+
+const KEYWORD_RULES = [
+  [/\b(bitcoin|btc|usdt|tether|ethereum|crypto)\b/i, 4, "cryptocurrency mentioned"],
+  [/\b(bank|banking)\b/i, 2, "banking topic"],
+];
+
+const SENSITIVE_ACTIONS = [
+  [/\b(send|share|provide|give|enter|submit)\b.*\b(otp|pin|password|cvv|card\s+details|bank\s+details)\b/i, 10],
+  [/\b(click|tap|open|visit)\b.*\b(link|url|here|button)\b/i, 8],
+];
+
+const RECOMMENDATIONS = {
+  LOW: ["No significant scam indicators detected.", "Keep using normal caution with unsolicited messages."],
+  MEDIUM: ["Some indicators look suspicious — treat this with caution.", "Do not click links, download attachments, or share personal details.", "If it claims to be from a company, verify through the company's official website/app directly."],
+  HIGH: ["This looks like a scam with a high likelihood of fraud.", "Do NOT click any links, call any numbers, or send money or personal data.", "Block the sender and report the message to the relevant platform.", "If you already interacted, contact your bank and change any relevant passwords."],
+  CRITICAL: ["Strong evidence this is a fraudulent link/message.", "Do not click, do not reply, and do not share any information.", "Report it immediately to the platform and, if financial, to your bank.", "If you already entered credentials or sent money, act now: secure accounts and file a complaint with local cyber-crime authorities."],
+};
+
+const LEVEL_FOR = (s) => s >= 80 ? "CRITICAL" : s >= 60 ? "HIGH" : s >= 30 ? "MEDIUM" : "LOW";
+
+function deobfuscate(text) {
+  let out = text.toLowerCase().replace(/-/g, "").replace(/_/g, "").replace(/\./g, "");
+  for (const [leet, letter] of Object.entries(LEET)) out = out.split(leet).join(letter);
+  return out.replace(/rn/g, "m");
+}
+
+function registrableDomain(host) {
+  const labels = host.split(".").filter(Boolean);
+  if (labels.length < 2) return host;
+  if (labels.length >= 3 && MULTI_TLDS.has(labels[labels.length - 2])) return labels.slice(-3).join(".");
+  return labels.slice(-2).join(".");
+}
+
+function isIpHost(host) {
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host.split(".").every(p => +p <= 255);
+  return host.includes(":");
+}
+
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  if (!a) return b.length;
+  if (!b) return a.length;
+  let prev = Array.from({length: b.length + 1}, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] !== b[j - 1])));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+function makeReport(kind, input) {
+  return { kind, input, score: 0, level: "LOW", findings: [], categories: [], urls: [], summary: "" };
+}
+
+function addFinding(report, title, description, weight, evidence) {
+  report.findings.push({ title, description, weight, evidence: evidence || null });
+  report.score += weight;
+}
+
+function analyzeHost(report, host) {
+  const hostL = host.toLowerCase();
+  const normalized = deobfuscate(hostL);
+
+  for (const bad of BLACKLIST) {
+    if (hostL === bad || hostL.endsWith("." + bad)) {
+      addFinding(report, "Listed scam domain", "This domain appears on a known scam / phishing domain list.", 55, bad);
+      break;
+    }
+  }
+
+  const isTrusted = [...TRUSTED].some(d => hostL === d || hostL.endsWith("." + d));
+  if (isTrusted) {
+    addFinding(report, "Official company domain", "The domain matches a known official company domain.", -40, hostL);
+    return;
+  }
+
+  const tld = hostL.includes(".") ? hostL.split(".").pop() : "";
+  if (SUSPICIOUS_TLDS.has(tld)) addFinding(report, "Suspicious top-level domain", `The '.${tld}' TLD is heavily abused by scam and phishing sites.`, 18, "." + tld);
+  else if (MILDLY_TLDS.has(tld)) addFinding(report, "Less-common top-level domain", `The '.${tld}' TLD is commonly used by low-trust sites.`, 6, "." + tld);
+
+  if (hostL.includes("xn--")) addFinding(report, "Punycode (encoded) domain", "Punycode encoding can disguise a lookalike domain; common in homograph attacks.", 25, hostL);
+
+  for (const brand of BRANDS) {
+    if (normalized.includes(brand)) {
+      addFinding(report, "Brand impersonation", `The domain impersonates the brand '${brand[0].toUpperCase() + brand.slice(1)}' (lookalike encoding).`, 35, hostL);
+      break;
+    }
+  }
+  if (!report.findings.some(f => f.title === "Brand impersonation")) {
+    for (const brand of BRANDS) {
+      if (brand.length < 6) continue;
+      let found = false;
+      for (const size of [brand.length - 1, brand.length, brand.length + 1]) {
+        if (size <= 0) continue;
+        for (let i = 0; i + size <= normalized.length; i++) {
+          const chunk = normalized.slice(i, i + size);
+          if (chunk === brand) continue;
+          if (levenshtein(chunk, brand) <= 1) {
+            addFinding(report, "Typosquatted brand domain", `The domain is a close one-character lookalike of '${brand[0].toUpperCase() + brand.slice(1)}'.`, 30, `'${chunk}' vs '${brand}'`);
+            found = true;
+            break;
+          }
+        }
+        if (found) break;
+      }
+      if (found) break;
+    }
+  }
+
+  const domain = registrableDomain(hostL);
+  if (domain.length > 25) addFinding(report, "Very long domain name", "Unusually long domain names are common in disposable scam sites.", 8, domain);
+  if ((domain.match(/-/g) || []).length >= 3) addFinding(report, "Many hyphens in domain", "Domains with many hyphens are frequently used for phishing.", 8, domain);
+  if ((domain.match(/\d/g) || []).length >= 3) addFinding(report, "Many digits in domain", "Domains with unusual amounts of digits are often disposable / scam.", 10, domain);
+  if (hostL.split(".").length > 3) addFinding(report, "Deep subdomain structure", "Many levels of subdomains are used to hide the real destination.", 4, hostL);
+}
+
+function analyzePath(report, path, query) {
+  const hay = (path + " " + query).toLowerCase();
+  const hits = PATH_KEYWORDS.filter(kw => new RegExp("(^|[^a-z])" + kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "([^a-z]|$)").test(hay));
+  if (hits.length) addFinding(report, "Phishing-style keywords in URL", "The URL path/query contains words commonly used in phishing links.", 10, hits.slice(0, 6).join(", "));
+}
+
+function extractUrls(text) {
+  const re = /https?:\/\/[^\s<>"'，。！？、；：）)】」]+|www\.[^\s<>"'，。！？、；：）)】」]+/g;
+  const urls = [];
+  for (let m of text.matchAll(re)) {
+    const u = m[0].replace(/[.,;:!?)\]}>'"，。！？）」】]+$/, "");
+    if (u && !urls.includes(u)) urls.push(u);
+  }
+  return urls;
+}
+
+function tryParseUrl(candidate) {
+  try {
+    const u = new URL(candidate);
+    return {
+      scheme: u.protocol.replace(/:$/, "").toLowerCase(),
+      username: u.username,
+      hostname: u.hostname.toLowerCase(),
+      port: u.port,
+      pathname: u.pathname,
+      search: u.search,
+    };
+  } catch (e) {
+    // WHATWG URL rejects some technically-parseable hosts (e.g. invalid punycode);
+    // fall back to a lenient regex parse so analysis can continue.
+    const m = candidate.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/\s?#]+)([^?#\s]*)/);
+    if (!m) return null;
+    let auth = m[2];
+    let username = "";
+    const at = auth.lastIndexOf("@");
+    if (at >= 0) { username = auth.slice(0, at); auth = auth.slice(at + 1); }
+    let hostname = auth;
+    let port = "";
+    if (hostname.startsWith("[")) {
+      const end = hostname.indexOf("]");
+      if (end > 0) { port = hostname.slice(end + 1).replace(/^:/, ""); hostname = hostname.slice(1, end); }
+    } else if (hostname.includes(":")) {
+      const parts = hostname.split(":");
+      hostname = parts[0];
+      port = parts.slice(1).join(":");
+    }
+    const rest = m[3] || "";
+    const q = rest.split("?");
+    return { scheme: m[1].toLowerCase(), username, hostname: hostname.toLowerCase(), port, pathname: q[0] || "", search: q[1] ? "?" + q[1] : "" };
+  }
+}
+
+function analyzeUrl(urlRaw) {
+  const raw = (urlRaw || "").trim();
+  const report = makeReport("url", raw);
+  if (!raw) { report.summary = "Empty input — nothing to analyze."; return finalize(report); }
+
+  let candidate = raw;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(candidate)) candidate = "http://" + candidate;
+
+  const parsed = tryParseUrl(candidate);
+  if (!parsed) {
+    addFinding(report, "Malformed URL", "The URL could not be parsed.", 40);
+    report.summary = "URL is malformed.";
+    return finalize(report);
+  }
+
+  const scheme = parsed.scheme;
+  if (scheme !== "http" && scheme !== "https") {
+    addFinding(report, "Non-web URL scheme", `The URL uses a non-standard scheme ('${scheme}://'), which can execute tricks in some apps.`, 40, scheme);
+  } else if (scheme === "http") {
+    addFinding(report, "Unencrypted (http) connection", "This link is not served over HTTPS; credentials you enter can be intercepted.", 15);
+  }
+
+  if (parsed.username) {
+    addFinding(report, "Userinfo trick in URL", "An '@' in the address can make a malicious host look like a trusted path.", 25, candidate);
+  }
+
+  let host = parsed.hostname;
+  const isV6 = host.startsWith("[");
+  if (isV6) host = host.slice(1, -1);
+  if (!host) {
+    addFinding(report, "Missing host", "The URL has no domain name.", 40);
+    report.summary = "URL has no host.";
+    return finalize(report);
+  }
+
+  if (isIpHost(host)) {
+    addFinding(report, "IP address instead of domain", "Scam links often use raw IP addresses instead of a real domain.", 30, host);
+  } else {
+    analyzeHost(report, host);
+  }
+
+  if (!isV6 && parsed.port && parsed.port !== "80" && parsed.port !== "443") {
+    addFinding(report, "Unusual port number", `The link uses a non-standard port (${parsed.port}).`, 5, ":" + parsed.port);
+  }
+
+  if (SHORTENERS.has(host) || (host.endsWith(".ly") && ["bit", "t"].includes(host.split(".")[0]))) {
+    addFinding(report, "URL shortener", "Shortened links hide the real destination until clicked.", 8, host);
+  }
+
+  analyzePath(report, parsed.pathname, parsed.search);
+
+  if (candidate.includes("%40")) {
+    addFinding(report, "Encoded '@' in URL", "An encoded '@' (%40) is a common phishing obfuscation trick.", 25, "%40");
+  }
+
+  return finalize(report, `Analyzed URL '${raw}'. Score ${report.score.toFixed(1)}/100. ${report.findings.length} indicator(s) found.`);
+}
+
+function finalize(report, summary) {
+  report.score = Math.max(0, Math.min(100, Math.round(report.score * 10) / 10));
+  report.level = LEVEL_FOR(report.score);
+  report.recommendations = RECOMMENDATIONS[report.level];
+  if (summary !== undefined) report.summary = summary;
+  return report;
+}
+
+function matchRules(text, rules) {
+  const matched = [];
+  for (const [re, weight] of rules) {
+    const m = re.exec(text);
+    if (m) matched.push({ weight, text: m[0] });
+  }
+  return matched;
+}
+
+function analyzeMessage(rawIn) {
+  const raw = (rawIn || "").trim();
+  const report = makeReport("message", raw);
+  if (!raw) { report.summary = "Empty input — nothing to analyze."; return finalize(report); }
+
+  const lowered = raw.toLowerCase();
+
+  for (const [category, rules] of Object.entries(CATEGORY_RULES)) {
+    const matched = matchRules(lowered, rules);
+    if (matched.length) {
+      report.categories.push(category);
+      for (const { weight, text } of matched) {
+        addFinding(report, category.split(" / ")[0], `Matches a common ${category} scam pattern.`, weight, text);
+      }
+    }
+  }
+
+  for (const [re, weight, label] of KEYWORD_RULES) {
+    if (re.test(lowered)) addFinding(report, label[0].toUpperCase() + label.slice(1), label, weight);
+  }
+
+  for (const [re, weight] of SENSITIVE_ACTIONS) {
+    const m = re.exec(lowered);
+    if (m) addFinding(report, "Requests sensitive actions", "The message pushes you to send sensitive data or click a link.", weight, m[0]);
+  }
+
+  const letters = [...lowered].filter(c => /[a-z]/.test(c));
+  if (letters.length > 80 && [...raw].filter(c => c === c.toUpperCase() && /[a-z]/.test(c)).length / letters.length > 0.6) {
+    addFinding(report, "Excessive capitalization", "Aggressive capitalization is a common spam/scam style.", 6);
+  }
+  if ((lowered.match(/!/g) || []).length >= 5) {
+    addFinding(report, "Excessive exclamation marks", "Over-the-top punctuation is used to create false urgency.", 6);
+  }
+  if (/\b(dear|hello|hi)\s+(dear\s+)?(customer|user|sir|madam|friend)\b/i.test(lowered)) {
+    addFinding(report, "Generic greeting", "A generic greeting instead of your name is typical of mass scam messages.", 4);
+  }
+
+  const urls = extractUrls(raw);
+  report.urls = urls;
+  if (urls.length) {
+    const urlReports = urls.map(u => analyzeUrl(u));
+    report.urlReports = urlReports;
+    const worst = urlReports.reduce((a, b) => a.score >= b.score ? a : b);
+    if (worst.score >= 60) addFinding(report, "High-risk link in message", `The message contains a link flagged ${worst.level} (score ${worst.score.toFixed(1)}/100).`, worst.score * 0.8, worst.input);
+    else if (worst.score >= 30) addFinding(report, "Suspicious link in message", `The message contains a link flagged ${worst.level} (score ${worst.score.toFixed(1)}/100).`, 10, worst.input);
+    else addFinding(report, "Link present in message", `The message contains a link with a low-risk score (${worst.score.toFixed(1)}/100) — judge the link by the sender.`, 6, worst.input);
+  }
+
+  const cats = report.categories.length ? report.categories.join(", ") : "no scam category matched";
+  return finalize(report, `Analyzed message (${raw.length} chars). Score ${report.score.toFixed(1)}/100. Categories matched: ${cats}. ${report.findings.length} indicator(s) found.`);
+}
+
+const LOOKS_LIKE_URL = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/[^\s]*)?$/i;
+
+function detect(textIn) {
+  const text = (textIn || "").trim();
+  if (!text) { const r = makeReport("message", text); r.summary = "Empty input — nothing to analyze."; return finalize(r); }
+  if (!text.includes(" ") && LOOKS_LIKE_URL.test(text)) return analyzeUrl(text);
+  return analyzeMessage(text);
+}
+
+// ==== UI ====
+
+const LEVEL_STYLE = {
+  LOW: "background:#1e8e3e",
+  MEDIUM: "background:#b7791f",
+  HIGH: "background:#c5221f",
+  CRITICAL: "background:#8b0000",
+};
+
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function render(report) {
+  const findings = report.findings.length
+    ? report.findings.map(f => `<div class="finding"><b>[+${f.weight.toFixed(0)}] ${esc(f.title)}</b> — ${esc(f.description)}` +
+        (f.evidence ? `<br><i>evidence: ${esc(f.evidence)}</i>` : "") + `</div>`).join("")
+    : "<p>No specific indicators matched.</p>";
+  const recs = report.recommendations.map(r => `<li>${esc(r)}</li>`).join("");
+  const cats = report.categories.length ? `<div class="cats">Categories: ${esc(report.categories.join(", "))}</div>` : "";
+  let urlsHtml = "";
+  if (report.urls.length) {
+    urlsHtml = `<h3>Links found</h3><ul>${report.urls.map(u => `<li><code>${esc(u)}</code></li>`).join("")}</ul>`;
+  }
+  return `<div class="card">
+    <p><span class="badge" style="${LEVEL_STYLE[report.level]}">${report.level}</span><span class="score">Score: ${report.score.toFixed(1)}/100</span></p>
+    ${cats}
+    <p>${esc(report.summary)}</p>
+    ${urlsHtml}
+    <h3>Indicators</h3>${findings}
+    <h3>Recommendations</h3><ul>${recs}</ul>
+    <div class="note">All analysis runs locally in your browser — nothing was sent anywhere.</div>
+  </div>`;
+}
+
+document.getElementById("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = document.getElementById("text").value;
+  document.getElementById("results").innerHTML = text.trim() ? render(detect(text)) : "";
+});
+</script>
+</body>
+</html>
