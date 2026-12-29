@@ -6,6 +6,12 @@ packages. Give it a URL or a message and it returns a **0–100 risk score**, a
 **verdict** (LOW / MEDIUM / HIGH / CRITICAL), the specific indicators found,
 and actionable recommendations.
 
+## Quick links
+
+- [📦 Repository](https://github.com/jay200626/scam-link-message-detector)
+- [🖥️ Demo file](demo.html) — self-contained, runs offline in any browser
+- [🚀 Live Demo](https://jay200626.github.io/scam-link-message-detector/) — hosted on GitHub Pages
+
 ## Features
 
 - **Link analysis** — detects:
